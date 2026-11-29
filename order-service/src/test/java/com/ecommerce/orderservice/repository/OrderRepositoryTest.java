@@ -49,6 +49,24 @@ class OrderRepositoryTest {
     }
 
     /**
+     * Orders the payment-outcome job asks payment-service about: those whose payment may have gone
+     * out, including pre-saga orders (NULL step), which an IN (...) or = condition alone would skip.
+     */
+    @Test
+    void findMaybeCharged_shouldReturnOldPendingOrders_atPaymentRequested_orWithNoStep() {
+        Order requested = save(OrderStatus.PENDING, SagaStep.PAYMENT_REQUESTED, NOW.minus(Duration.ofMinutes(5)));
+        Order preSaga = save(OrderStatus.PENDING, null, NOW.minus(Duration.ofMinutes(5)));
+        save(OrderStatus.PENDING, SagaStep.PAYMENT_REQUESTED, NOW); // its request may still be running
+        save(OrderStatus.PENDING, SagaStep.RESERVING_STOCK, NOW.minus(Duration.ofMinutes(5))); // never charged
+        save(OrderStatus.PENDING, SagaStep.COMPENSATING, NOW.minus(Duration.ofMinutes(5))); // never charged
+        save(OrderStatus.CONFIRMED, SagaStep.PAYMENT_REQUESTED, NOW.minus(Duration.ofMinutes(5))); // already done
+
+        List<Order> found = orderRepository.findMaybeCharged(OrderStatus.PENDING, SagaStep.PAYMENT_REQUESTED, CUTOFF);
+
+        assertThat(found).extracting(Order::getId).containsExactlyInAnyOrder(requested.getId(), preSaga.getId());
+    }
+
+    /**
      * Adding a {@link SagaStep} must not need a schema change. An {@code ENUM} column only accepts
      * the values known when it was created, and {@code ddl-auto: update} never widens it.
      */

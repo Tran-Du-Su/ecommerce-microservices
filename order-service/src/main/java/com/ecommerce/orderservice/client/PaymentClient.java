@@ -4,6 +4,7 @@ import org.springframework.cloud.openfeign.FeignClient;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
+import org.springframework.web.bind.annotation.RequestParam;
 
 import com.ecommerce.orderservice.dto.PaymentRequest;
 import com.ecommerce.orderservice.dto.PaymentResponse;
@@ -30,4 +31,12 @@ public interface PaymentClient {
     @PostMapping
     PaymentResponse pay(@RequestHeader("Idempotency-Key") String idempotencyKey,
             @RequestBody PaymentRequest request);
+
+    /**
+     * Gives up on a payment key: returns the payment recorded under it, or closes it with an
+     * {@code ABANDONED} tombstone so a late request under the key is never charged. Safe to repeat.
+     */
+    @PostMapping("/abandon")
+    PaymentResponse abandon(@RequestHeader("Idempotency-Key") String idempotencyKey,
+            @RequestParam("orderId") Long orderId);
 }

@@ -66,6 +66,23 @@ public class PaymentServiceGateway {
     }
 
     /**
+     * Gives up on the payment made with {@code idempotencyKey}: payment-service answers the payment
+     * it recorded under the key, or, if there is none yet, closes the key ({@code ABANDONED}) so a
+     * payment request still in flight cannot charge afterwards. Never a plain read: "nothing
+     * recorded" alone would not stop that late request.
+     *
+     * <p>Runs on the caller's thread with no Retry/TimeLimiter and not on the shared executor:
+     * the only caller is the recovery job, which asks again on its next run anyway, and keeping it
+     * off the shared pool means a slow downstream cannot make recovery wait behind requests.
+     *
+     * @return the recorded payment, or the {@code ABANDONED} tombstone
+     * @throws FeignException any failure: the outcome is still unknown
+     */
+    public PaymentResponse abandon(String idempotencyKey, Long orderId) {
+        return paymentClient.abandon(idempotencyKey, orderId);
+    }
+
+    /**
      * Fallback for deterministic rejections (4xx). Resilience4j picks the fallback whose exception
      * parameter is the most specific match, so 4xx land here instead of in the generic fallback.
      * The original exception is kept so its HTTP status and message reach the caller.
