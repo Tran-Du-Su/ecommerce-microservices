@@ -64,7 +64,8 @@ public class PaymentService {
      * @return payment response
      */
     public PaymentResponse pay(String idempotencyKey, PaymentRequest request) {
-        // Check if payment already exists for idempotency key
+        // Check if payment already exists for idempotency key (an ABANDONED tombstone included:
+        // the key was closed, so it is answered as is and never charged)
         Optional<Payment> paymentOptional = paymentRepository.findByIdempotencyKey(idempotencyKey);
         if (paymentOptional.isPresent()) {
             return toResponse(paymentOptional.get());
@@ -87,7 +88,8 @@ public class PaymentService {
                     && cve.getConstraintName() != null) {
                 String constraintName = cve.getConstraintName();
                 if (constraintName.toLowerCase().contains("uk_payment_idempotency_key")) {
-                    // if idempotency key already exists, it means payment was already processed
+                    // the key was taken in the meantime (a concurrent pay, or an abandon that closed
+                    // it): that row is the answer, and this request must not charge
                     return toResponse(paymentRepository.findByIdempotencyKey(idempotencyKey).get());
                 } else if (constraintName.toLowerCase().contains("uk_payment_active_order_id")) {
                     // if active order id already exists, it means payment is already active
@@ -136,6 +138,32 @@ public class PaymentService {
         payment = paymentRepository.saveAndFlush(payment);
         // Return payment response
         return toResponse(payment);
+    }
+
+    /**
+     * Gives up on {@code idempotencyKey}: returns the payment already recorded under it, or, if
+     * there is none, closes the key with an {@code ABANDONED} tombstone so that a {@link #pay}
+     * arriving later under it is answered {@code ABANDONED} instead of charging.
+     *
+     * <p>A write, not a read: answering "nothing here" without leaving a trace would let a payment
+     * request still in flight charge after the caller has cancelled the order. The tombstone and
+     * {@link #pay} insert under the same unique key, so the database lets exactly one of them
+     * through, whatever the timing.
+     *
+     * @return the existing payment, or the new {@code ABANDONED} tombstone
+     */
+    public PaymentResponse abandon(String idempotencyKey, Long orderId) {
+        Optional<Payment> existing = paymentRepository.findByIdempotencyKey(idempotencyKey);
+        if (existing.isPresent()) {
+            return toResponse(existing.get());
+        }
+        try {
+            return toResponse(paymentRepository.saveAndFlush(
+                    Payment.createAbandoned(idempotencyKey, orderId, Instant.now())));
+        } catch (DataIntegrityViolationException e) {
+            // pay inserted under this key in the meantime: its payment is the answer
+            return toResponse(paymentRepository.findByIdempotencyKey(idempotencyKey).orElseThrow(() -> e));
+        }
     }
 
     /**

@@ -38,17 +38,21 @@ public class Payment {
     @Column(nullable = false)
     private Long orderId;
 
-    @Column(nullable = false)
+    // Payment method, amount and currency are null only on an ABANDONED tombstone: whoever closes
+    // a key does not know them, and no money moves. createPending still requires all three.
     @Enumerated(EnumType.STRING)
     private PaymentMethod paymentMethod;
 
-    @Column(nullable = false, precision = 19, scale = 2) // 19 digits total, 2 after decimal point
+    @Column(precision = 19, scale = 2) // 19 digits total, 2 after decimal point
     private BigDecimal amount;
 
-    @Column(nullable = false, length = 3) // ISO 4217 currency code
+    @Column(length = 3) // ISO 4217 currency code
     private String currency;
 
-    @Column(nullable = false)
+    // Plain varchar, not the database ENUM Hibernate generates on H2: that ENUM only accepts the
+    // values known when the table was created, and ddl-auto: update never widens it, so a status
+    // added later (ABANDONED) would be rejected on an existing database
+    @Column(nullable = false, columnDefinition = "varchar(20)")
     @Enumerated(EnumType.STRING)
     private PaymentStatus status;
 
@@ -82,6 +86,22 @@ public class Payment {
         payment.status = PaymentStatus.PENDING;
         payment.createdAt = createdAt;
         payment.activeOrderId = orderId;
+        return payment;
+    }
+
+    /**
+     * Creates the tombstone that closes {@code idempotencyKey} for good: saved under the same unique
+     * key as {@link #createPending}, so whichever of the two is inserted first wins and the other
+     * is refused by the database, never both. Not active ({@code activeOrderId} null): no money
+     * was, or ever will be, taken under this key.
+     */
+    public static Payment createAbandoned(String idempotencyKey, Long orderId, Instant createdAt) {
+        Payment payment = new Payment();
+        payment.idempotencyKey = idempotencyKey;
+        payment.orderId = orderId;
+        payment.status = PaymentStatus.ABANDONED;
+        payment.createdAt = createdAt;
+        payment.processedAt = createdAt;
         return payment;
     }
 
