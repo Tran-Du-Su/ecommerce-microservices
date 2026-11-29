@@ -14,5 +14,10 @@ public enum PaymentStatus {
     /** Provider explicitly declined; no money was taken. */
     FAILED,
     /** Money was taken and later returned. */
-    REFUNDED
+    REFUNDED,
+    /**
+     * Recovery closed the payment's key before any charge was recorded: final, no money was taken,
+     * and a payment request still in flight under the key will not be charged.
+     */
+    ABANDONED
 }

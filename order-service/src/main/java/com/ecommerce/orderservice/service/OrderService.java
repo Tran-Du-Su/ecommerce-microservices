@@ -170,19 +170,17 @@ public class OrderService {
          * <p>A definite "no money taken" (declined or rejected) returns the stock, then cancels. An
          * unknown outcome must NOT compensate: the customer may have paid.
          *
-         * <p>Known gap (Part 8): if the release itself fails, the order stays {@code PENDING} and
-         * nothing tries again yet.
+         * <p>If the release itself fails, or the outcome is unknown, the order stays {@code PENDING}
+         * at {@code PAYMENT_REQUESTED}; {@link PaymentOutcomeRecoveryJob} finishes it later.
          *
          * @param order   saved order in {@code PENDING}
          * @param request original request carrying the payment method and token
          * @return the order after the outcome has been applied and persisted
          */
         private Order chargeAndApplyOutcome(Order order, OrderRequest request) {
-                // Derived from the order id rather than random: it can be recomputed after a crash,
-                // so a later retry or reconciliation reuses the same key and cannot charge twice.
-                // Safe only because a declined payment cancels the order (no second attempt on the
-                // same order); allowing re-payment would require one key per attempt.
-                String idempotencyKey = "order-" + order.getId();
+                // Same key every time for this order (see Order#paymentIdempotencyKey): a retry
+                // cannot charge twice, and recovery can later ask for the outcome under it
+                String idempotencyKey = order.paymentIdempotencyKey();
                 PaymentRequest paymentRequest = new PaymentRequest(order.getId(), order.getTotalAmount(), CURRENCY,
                                 request.paymentMethod(), request.paymentToken(), null);
 
@@ -206,7 +204,9 @@ public class OrderService {
 
                 switch (payment.status()) {
                         case SUCCESS -> order.confirm();
-                        case FAILED -> {
+                        // ABANDONED: recovery closed the key while this request was still waiting; no
+                        // money was or will be taken, exactly like a decline
+                        case FAILED, ABANDONED -> {
                                 releaseStock(order);
                                 order.cancel();
                         }

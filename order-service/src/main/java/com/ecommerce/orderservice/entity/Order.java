@@ -90,6 +90,16 @@ public class Order {
     private List<OrderItem> items;
 
     /**
+     * Idempotency key of this order's payment. Derived from the id, never random: whoever charges
+     * and whoever later asks for the outcome must compute the same value, or the lookup finds
+     * nothing and a paid order looks unpaid. One key per order holds only because a declined
+     * payment cancels the order (no second attempt).
+     */
+    public String paymentIdempotencyKey() {
+        return "order-" + id;
+    }
+
+    /**
      * Records that the payment request is about to be sent. Must be saved before the call goes out.
      *
      * @throws IllegalStateException if the order is not {@code PENDING} or not at
